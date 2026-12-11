@@ -1,0 +1,60 @@
+name: Build and deploy Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Download video assets from the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p assets
+          gh release download media-v1 --repo "$GITHUB_REPOSITORY" --pattern '*.mp4' --dir assets
+          python3 - <<'PY'
+          from pathlib import Path
+          files = sorted(Path('assets').glob('*.mp4'))
+          expected = 12
+          if len(files) != expected:
+              raise SystemExit(f'Expected {expected} MP4 files from release media-v1; found {len(files)}')
+          total = sum(p.stat().st_size for p in files)
+          print(f'Validated {len(files)} videos ({total / 1024 / 1024:.1f} MiB)')
+          PY
+      - name: Build static site
+        run: python3 tools/build-site.py
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
